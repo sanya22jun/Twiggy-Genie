@@ -14,6 +14,7 @@ MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 PRICE_IN = float(os.getenv("PRICE_IN_PER_M", "0.15"))
 PRICE_OUT = float(os.getenv("PRICE_OUT_PER_M", "0.60"))
 MAX_STEPS = 10
+PREVIEW_CART = re.compile(r"^\s*(preview|check ?out|review)\b.*\bcart\b", re.I)
 PRICE_CAP = re.compile(r"\b(?:under|below|within|less than|upto|up to|max(?:imum)?|budget(?: of)?)\s*(?:rs\.?|₹|inr)?\s*(\d{2,5})\b(?!\s*min)", re.I)
 
 # place_order is never exposed to the model; code places the order after an explicit yes.
@@ -179,6 +180,25 @@ async def run_turn(user, token, session_id, text, mcp_url):
 
             if s.state != "idle":
                 s.state, s.preview = "idle", None
+
+            # "preview my cart" (sent by the group checkout button) skips the model entirely
+            if PREVIEW_CART.match(text) and commerce.view_cart(user)["items"]:
+                result = None
+                async for ev in call("preview_order", {}):
+                    result = ev
+                    yield {k: v for k, v in ev.items() if k != "_data"}
+                if result["ok"]:
+                    s.state, s.preview = "awaiting_confirm", result["_data"]
+                    yield {"type": "cart", "cart": {k: v for k, v in s.preview.items() if k != "confirmation_id"}}
+                    reply = _preview_text(s.preview) + "\n\nReply **yes** to place the order."
+                    if s.preview["over_budget"]:
+                        reply += f" (Heads up: this is over your ₹{s.preview['budget']} budget.)"
+                else:
+                    reply = f"I couldn't preview the cart: {result['summary']}"
+                s.messages.append({"role": "assistant", "content": reply})
+                yield {"type": "text", "delta": reply}
+                yield _done(stats, started)
+                return
 
             tools = [{"type": "function", "function": {
                 "name": t.name, "description": t.description or "", "parameters": t.inputSchema}}
