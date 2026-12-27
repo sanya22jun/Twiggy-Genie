@@ -30,9 +30,11 @@ def _dish(row):
 
 
 def _restaurant(rid):
-    r = db.one("SELECT * FROM restaurants WHERE id = ?", (rid,))
+    rid = (rid or "").strip()
+    r = (db.one("SELECT * FROM restaurants WHERE id = ?", (rid.upper(),))
+         or db.one("SELECT * FROM restaurants WHERE lower(name) = lower(?)", (rid,)))
     if not r:
-        raise CommerceError(f"restaurant {rid} not found")
+        raise CommerceError(f"restaurant {rid} not found; pass an id like R001 from search_restaurants")
     return r
 
 
@@ -132,7 +134,7 @@ def get_menu(user, restaurant_id, only_safe=True, max_price=None, min_spice=None
     r = _restaurant(restaurant_id)
     info = _public_restaurant(r, user)
     items, hidden = [], 0
-    for row in db.query("SELECT * FROM dishes WHERE restaurant_id = ? ORDER BY id", (restaurant_id,)):
+    for row in db.query("SELECT * FROM dishes WHERE restaurant_id = ? ORDER BY id", (r["id"],)):
         d = _dish(row)
         if max_price and d["price"] > max_price:
             continue
@@ -258,7 +260,7 @@ def preview_order(user):
         "deliver_to": user["address"],
         "over_budget": cart["total"] > user["budget"],
         "budget": user["budget"],
-        "requires_high_value_ack": cart["total"] > HIGH_VALUE_LIMIT,
+        "requires_high_value_ack": cart["total"] > HIGH_VALUE_LIMIT or cart["total"] > user["budget"],
     }
 
 
@@ -274,9 +276,11 @@ def place_order(user, confirmation_id, high_value_ack=False):
     _validate_cart(user, rows)
     if _cart_hash(rows) != conf["cart_hash"]:
         raise CommerceError("cart changed after preview; call preview_order again")
-    if conf["total"] > HIGH_VALUE_LIMIT and not high_value_ack:
-        raise CommerceError(f"total ₹{conf['total']} is above ₹{HIGH_VALUE_LIMIT}; "
-                            "ask the user to confirm again, then pass high_value_ack=true")
+    if not high_value_ack and (conf["total"] > HIGH_VALUE_LIMIT or conf["total"] > user["budget"]):
+        limit = (f"above ₹{HIGH_VALUE_LIMIT}" if conf["total"] > HIGH_VALUE_LIMIT
+                 else f"over the user's ₹{user['budget']} budget")
+        raise CommerceError(f"total ₹{conf['total']} is {limit}; ask the user to confirm again, "
+                            "then pass high_value_ack=true")
 
     # mark used first so a concurrent retry cannot place twice
     cur = db.execute("UPDATE confirmations SET used = 1 WHERE id = ? AND used = 0", (conf["id"],))

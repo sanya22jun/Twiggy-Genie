@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import agent, auth, commerce, db, simulator
+from . import agent, auth, commerce, db, groups, simulator, suggestions
 from .mcp_server import mcp
 
 STATIC = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
@@ -74,6 +74,16 @@ class ChatIn(BaseModel):
     message: str
 
 
+class GroupIn(BaseModel):
+    restaurant_id: str
+
+
+class GroupItemIn(BaseModel):
+    member: str
+    dish_id: str
+    qty: int = 1
+
+
 # ---- auth ----
 
 @api.post("/api/eval/token")
@@ -89,6 +99,12 @@ def signup(body: Signup):
 @api.post("/api/auth/login")
 def login(body: Login):
     return {"token": auth.login(body.email, body.password)}
+
+
+@api.post("/api/auth/logout")
+def logout(request: Request, user=Depends(auth.current_user)):
+    auth.revoke_token(auth.bearer_token(request.headers.get("authorization")))
+    return {"ok": True}
 
 
 @api.get("/api/me")
@@ -206,6 +222,43 @@ async def chat(body: ChatIn, request: Request, user=Depends(auth.current_user)):
 def chat_reset(body: ChatIn, user=Depends(auth.current_user)):
     agent.reset_session(user["id"], body.session_id)
     return {"ok": True}
+
+
+@api.get("/api/suggestions")
+def get_suggestions(user=Depends(auth.current_user)):
+    return {**suggestions.suggestions(user), "usual": suggestions.usual(user)}
+
+
+# ---- group orders: friends add items from a shared link without logging in ----
+
+@api.post("/api/groups")
+def group_create(body: GroupIn, user=Depends(auth.current_user)):
+    return groups.create_group(user, body.restaurant_id)
+
+
+@api.get("/api/groups/{code}")
+def group_get(code: str):
+    return groups.get_group(code, with_menu=True)
+
+
+@api.post("/api/groups/{code}/items")
+def group_add(code: str, body: GroupItemIn):
+    return groups.add_item(code, body.member, body.dish_id, body.qty)
+
+
+@api.delete("/api/groups/{code}/items/{item_id}")
+def group_remove(code: str, item_id: int):
+    return groups.remove_item(code, item_id)
+
+
+@api.post("/api/groups/{code}/checkout")
+def group_checkout(code: str, user=Depends(auth.current_user)):
+    return groups.checkout(user, code)
+
+
+@api.get("/g/{code}")
+def group_page(code: str):
+    return FileResponse(os.path.join(STATIC, "group.html"))
 
 
 @api.get("/healthz")

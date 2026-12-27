@@ -44,7 +44,11 @@ async function authenticate(kind) {
 }
 $("loginBtn").onclick = () => authenticate("login");
 $("signupBtn").onclick = () => authenticate("signup");
-$("logout").onclick = () => { localStorage.removeItem("twiggy_token"); location.reload(); };
+$("logout").onclick = async () => {
+  await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+  localStorage.removeItem("twiggy_token");
+  location.reload();
+};
 
 // ---- profile ----
 
@@ -75,6 +79,8 @@ $("profileForm").onsubmit = async (e) => {
   try {
     fillProfile(await api("/api/me", { method: "PUT", body: JSON.stringify(body) }));
     $("profileMsg").textContent = "Saved";
+    renderSuggestions().catch(() => {});
+    loadGroupRestaurants().catch(() => {});
   } catch (err) {
     $("profileMsg").textContent = err.message;
   }
@@ -110,6 +116,14 @@ async function renderOrders() {
   }
 }
 
+const STATUS_TEXT = {
+  ACCEPTED: "✅ Restaurant accepted your order",
+  PREPARING: "👩‍🍳 Your food is being prepared",
+  OUT_FOR_DELIVERY: "🛵 Out for delivery",
+  DELIVERED: "🎉 Delivered. Enjoy your meal!",
+  CANCELLED: "Order cancelled",
+};
+
 function track(orderId) {
   if (tracked.has(orderId)) return;
   tracked.add(orderId);
@@ -117,7 +131,7 @@ function track(orderId) {
   let first = true;
   es.onmessage = (e) => {
     const o = JSON.parse(e.data);
-    if (!first) addMsg("sys", `${o.order_id}: ${o.status.replaceAll("_", " ").toLowerCase()}`);
+    if (!first) addMsg("sys", `${STATUS_TEXT[o.status] || o.status} (${o.order_id})`);
     first = false;
     renderOrders();
     if (["DELIVERED", "CANCELLED"].includes(o.status)) es.close();
@@ -129,7 +143,9 @@ function track(orderId) {
 function addTool(ev) {
   const n = el("div", "tool");
   const d = el("details");
-  d.append(el("summary", "", `→ ${ev.name}`), el("div", "", JSON.stringify(ev.args)));
+  const args = Object.entries(ev.args).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
+  d.append(el("summary", "", `🔧 ${ev.name}(${args.length > 70 ? args.slice(0, 70) + "…" : args})`),
+           el("div", "", JSON.stringify(ev.args, null, 1)));
   n.append(d);
   $("log").append(n);
   return n;
@@ -169,6 +185,7 @@ async function send(text) {
       } else if (ev.type === "order") {
         track(ev.order.order_id);
         renderOrders();
+        renderSuggestions().catch(() => {});
       } else if (ev.type === "error") {
         bot.textContent = ev.message;
       } else if (ev.type === "done") {
@@ -191,6 +208,14 @@ $("sendForm").onsubmit = (e) => {
 // ---- voice (Chrome / Edge) ----
 
 let voiceOn = false;
+function setVoice(on) {
+  voiceOn = on;
+  $("speaker").textContent = on ? "🔊" : "🔇";
+  if (!on && window.speechSynthesis) speechSynthesis.cancel();
+}
+$("speaker").onclick = () => setVoice(!voiceOn);
+if (!window.speechSynthesis) $("speaker").classList.add("hidden");
+
 function speak(text) {
   if (!voiceOn || !window.speechSynthesis || !text) return;
   const u = new SpeechSynthesisUtterance(text);
@@ -202,7 +227,7 @@ if (!Recognition) $("mic").classList.add("hidden");
 $("mic").onclick = () => {
   const r = new Recognition();
   r.lang = "en-IN";
-  voiceOn = true;
+  setVoice(true);
   $("mic").textContent = "…";
   r.onresult = (e) => {
     const text = e.results[0][0].transcript;
@@ -210,6 +235,103 @@ $("mic").onclick = () => {
   };
   r.onend = () => { $("mic").textContent = "🎤"; };
   r.start();
+};
+
+// ---- suggestions and usual ----
+
+function ask(text) {
+  send(text).catch((err) => addMsg("sys", err.message));
+}
+
+async function renderSuggestions() {
+  const s = await api("/api/suggestions");
+  const w = s.weather ? ` · ${Math.round(s.weather.temp_c)}°C${s.weather.raining ? ", raining" : ""}` : "";
+  $("suggestReason").textContent = s.reason + w;
+  $("usual").replaceChildren();
+  if (s.usual) {
+    const items = s.usual.items.map((i) => `${i.qty}× ${i.name}`).join(", ");
+    $("usual").append(el("div", "", `Your usual from ${s.usual.restaurant}: ${items}`));
+    const b = el("button", "chip", "Order my usual");
+    b.style.marginTop = "6px";
+    b.onclick = () => ask("Order my usual");
+    $("usual").append(b);
+  }
+  $("suggestChips").replaceChildren();
+  for (const p of s.picks) {
+    const c = el("button", "chip", `${p.dish} · ₹${p.price}`);
+    c.title = `${p.restaurant} (${p.cuisine})`;
+    c.onclick = () => ask(`I'd like ${p.dish} from ${p.restaurant}`);
+    $("suggestChips").append(c);
+  }
+  return s;
+}
+
+// ---- group order ----
+
+let groupCode = localStorage.getItem("twiggy_group");
+let groupTimer = null;
+
+async function loadGroupRestaurants() {
+  const { restaurants } = await api("/api/restaurants?limit=25");
+  $("groupRestaurant").replaceChildren(...restaurants.filter((r) => r.is_open).map((r) => {
+    const o = el("option", "", `${r.name} · ${r.cuisine}`);
+    o.value = r.id;
+    return o;
+  }));
+}
+
+async function showGroup() {
+  if (!groupCode) return;
+  let g;
+  try {
+    g = await api(`/api/groups/${groupCode}`);
+  } catch {
+    localStorage.removeItem("twiggy_group");
+    groupCode = null;
+    return;
+  }
+  if (g.status !== "OPEN") {
+    localStorage.removeItem("twiggy_group");
+    groupCode = null;
+    clearInterval(groupTimer);
+    $("groupLive").classList.add("hidden");
+    $("groupStart").classList.remove("hidden");
+    return;
+  }
+  $("groupStart").classList.add("hidden");
+  $("groupLive").classList.remove("hidden");
+  $("groupLink").value = `${location.origin}/g/${groupCode}`;
+  const box = $("groupItems");
+  box.replaceChildren(el("div", "", g.restaurant.name));
+  if (!g.items.length) box.append(el("div", "", "Waiting for friends…"));
+  for (const i of g.items) box.append(el("div", "", `${i.member}: ${i.qty} × ${i.name}`));
+  if (g.items.length) box.append(el("strong", "", `Subtotal ₹${g.subtotal}`));
+  if (!groupTimer) groupTimer = setInterval(showGroup, 3000);
+}
+
+$("groupCreate").onclick = async () => {
+  try {
+    const g = await api("/api/groups", { method: "POST", body: JSON.stringify({ restaurant_id: $("groupRestaurant").value }) });
+    groupCode = g.code;
+    localStorage.setItem("twiggy_group", groupCode);
+    await showGroup();
+  } catch (e) { addMsg("sys", e.message); }
+};
+
+$("groupCopy").onclick = () => {
+  navigator.clipboard.writeText($("groupLink").value);
+  $("groupCopy").textContent = "Copied";
+  setTimeout(() => { $("groupCopy").textContent = "Copy"; }, 1500);
+};
+
+$("groupCheckout").onclick = async () => {
+  try {
+    const { cart, skipped } = await api(`/api/groups/${groupCode}/checkout`, { method: "POST" });
+    renderCart(cart);
+    for (const s of skipped) addMsg("sys", `Skipped ${s.member}'s ${s.dish}: ${s.reason}`);
+    await showGroup();
+    ask("Preview my cart, it's our group order");
+  } catch (e) { addMsg("sys", e.message); }
 };
 
 // ---- boot ----
@@ -222,8 +344,14 @@ async function start() {
     fillProfile(me);
     renderCart(await api("/api/cart"));
     await renderOrders();
+    const s = await renderSuggestions().catch(() => null);
+    loadGroupRestaurants().catch(() => {});
+    showGroup();
     if (!$("log").children.length) {
-      addMsg("bot", "Hi! Tell me what you feel like eating. I'll keep to your diet, allergies and budget.");
+      const hello = s && s.usual
+        ? `Hi! Your usual from ${s.usual.restaurant} again, or something new? `
+        : "Hi! Tell me what you feel like eating. ";
+      addMsg("bot", hello + "I'll keep to your diet, allergies and budget. Hinglish works too.");
     }
   } catch {
     localStorage.removeItem("twiggy_token");

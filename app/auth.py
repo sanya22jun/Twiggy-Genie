@@ -88,6 +88,10 @@ def issue_token(user_id):
     return token
 
 
+def revoke_token(token):
+    db.execute("DELETE FROM tokens WHERE token = ?", (token,))
+
+
 def signup(email, password, profile):
     email = (email or "").strip().lower()
     if "@" not in email or len(password or "") < 6:

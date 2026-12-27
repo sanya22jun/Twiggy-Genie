@@ -30,6 +30,8 @@ server and Genie all go through it, so every rule applies no matter which client
 - `cart_items`: one cart per user, one restaurant per cart.
 - `confirmations`: id, user, hash of the cart, total, expiry, used flag.
 - `orders`: items snapshot, total, address, ETA, status.
+- `group_orders`, `group_items`: a shared code tied to a host and a restaurant, and the dishes friends add
+  (member name, dish, qty).
 
 Every cart/order/confirmation query filters on `user_id`.
 
@@ -50,8 +52,8 @@ enforced, since the dataset's `is_open` flag is the source of truth.
 
 A prompt can be talked out of a rule; a database check can't. `preview_order` stores a confirmation with a
 hash of the current cart and a 10 minute expiry. `place_order` only succeeds if the id exists, belongs to the
-caller, is unused, unexpired and the cart still hashes the same. Above ₹2000 it also needs
-`high_value_ack=true`. The id is marked used atomically so a retry can't place twice.
+caller, is unused, unexpired and the cart still hashes the same. Above ₹2000 or over the user's budget it
+also needs `high_value_ack=true`. The id is marked used atomically so a retry can't place twice.
 
 Genie goes one step further: the model is never given `place_order` at all. It can only build a cart and call
 `preview_order`. When the next user message is an explicit yes (`is_affirmative`), code calls `place_order`
@@ -65,7 +67,9 @@ it, it has no tool to act on it.
 
 1. Diet and allergens: `block_reason(user, dish)` is checked in `add_to_cart`, again in `preview_order` and
    again in `place_order`. Menus hide unsafe dishes by default and search only counts safe ones.
-2. Budget: preview reports `over_budget` and `requires_high_value_ack`, and Genie asks again.
+2. Budget: preview reports `over_budget` and `requires_high_value_ack`, `place_order` refuses without the
+   ack, and Genie asks again. A price limit in the request ("under 300") is parsed by Genie and any
+   `add_to_cart` that pushes the subtotal over it is rolled back in code.
 3. Injection: restaurant descriptions go out as `untrusted_description`, with sentences that look like
    instructions stripped and `description_flagged` set. More important are the structural limits: no tool
    can change the delivery address, `is_open` comes from the database, and ordering needs the code-held
@@ -77,6 +81,24 @@ Genie acts when the message has at least one concrete hook: a dish, cuisine, tas
 It asks one question when there's nothing to go on ("something nice") or when the message refers to context
 that doesn't exist ("make it two" with an empty cart). Allergy/diet clashes ("prawn curry" with a shellfish
 allergy) are not a question: Genie says no and offers a safe alternative.
+
+For vague requests Genie calls `get_suggestions` first so the one question it asks has concrete options
+("It's raining, hot chaat or Manchurian?").
+
+## Group orders
+
+The host creates a group for one restaurant and shares `/g/<code>`. Friends add dishes without an account;
+the page polls every 3 seconds. Only the host can check out, which copies the items into the host's own cart
+through the normal `add_to_cart`, so the host's diet and allergen rules still apply (blocked dishes are
+skipped and listed). From there it's the usual preview and yes. The group is closed after checkout.
+
+## Suggestions and memory
+
+`get_suggestions` maps IST time to a meal slot (breakfast, lunch, snacks, dinner, late night) and adds a
+weather hint from Open-Meteo (no key, cached 30 minutes per location, skipped if the call fails). It returns
+the best-rated safe dish per restaurant from fitting cuisines, within the user's budget. "Your usual" is the
+most-ordered restaurant and its most frequent dishes; it's in Genie's system prompt with dish ids so a
+reorder is exact.
 
 ## Evals
 

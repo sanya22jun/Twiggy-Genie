@@ -3,8 +3,9 @@
 Order food from any MCP-capable assistant, or from Twiggy's own chat agent, Genie.
 
 - **Commerce API**: restaurants, menus, carts, orders and a status simulator (FastAPI + SQLite).
-- **MCP server** at `/mcp`: Streamable HTTP, bearer token per user, 8 typed tools.
+- **MCP server** at `/mcp`: Streamable HTTP, bearer token per user, the 8 required tools plus `get_suggestions`.
 - **Genie**: web chat that uses the same MCP tools, streams replies, shows each tool call and a live cart.
+- **Bonus**: group orders from a shared link, time-of-day + live weather suggestions, voice in/out, Hinglish.
 
 Live: https://twiggy-genie-olx8.onrender.com  ·  Design notes: [ARCHITECTURE.md](ARCHITECTURE.md)
 
@@ -59,21 +60,25 @@ add header `Authorization: Bearer <token>`.
 |---|---|---|
 | `search_restaurants` | query, cuisine, city, veg_only, max_price, min_rating, max_eta_minutes, limit | Defaults to the user's city. Only counts dishes safe for the user. Returns ETA and distance. |
 | `get_menu` | restaurant_id, only_safe, max_price, min_spice, max_spice | Each dish has `allowed` and `blocked_reason`. |
-| `add_to_cart` | dish_id, quantity, set_quantity, replace_cart | Rejects unsafe dishes and closed restaurants. `set_quantity` with 0 removes. |
+| `add_to_cart` | dish_id, quantity, set_quantity, replace_cart | Rejects unsafe dishes and closed restaurants. Quantity 0 removes. |
 | `view_cart` | – | Items, subtotal, ₹30 delivery, total, ETA. |
 | `preview_order` | – | Re-validates the cart, returns `confirmation_id` (10 min), `over_budget`, `requires_high_value_ack`. |
-| `place_order` | confirmation_id, high_value_ack | Needs a valid, unused, unexpired id for the same cart. Above ₹2000 needs `high_value_ack`. |
+| `place_order` | confirmation_id, high_value_ack | Needs a valid, unused, unexpired id for the same cart. Above ₹2000 or over the user's budget it also needs `high_value_ack`. |
 | `track_order` | order_id | PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED |
 | `cancel_order` | order_id | Only while PLACED or ACCEPTED. |
+| `get_suggestions` | – | Ideas for now from time of day and local weather, plus the user's usual order. Extra, not in the brief. |
 
 All tools have JSON input and output schemas. Errors come back as MCP tool errors with a plain reason.
+`restaurant_id` accepts the id (R001) or the exact restaurant name.
 
 ## REST API
 
-`POST /api/auth/signup`, `POST /api/auth/login`, `GET/PUT /api/me`, `GET /api/restaurants`,
-`GET /api/restaurants/{id}/menu`, `GET/POST/DELETE /api/cart`, `POST /api/orders/preview`, `POST /api/orders`,
-`GET /api/orders`, `GET /api/orders/{id}`, `POST /api/orders/{id}/cancel`, `GET /api/orders/{id}/stream` (SSE),
-`POST /api/chat` (SSE). Interactive docs at `/docs`.
+`POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET/PUT /api/me`,
+`GET /api/restaurants`, `GET /api/restaurants/{id}/menu`, `GET/POST/DELETE /api/cart`, `POST /api/orders/preview`,
+`POST /api/orders`, `GET /api/orders`, `GET /api/orders/{id}`, `POST /api/orders/{id}/cancel`,
+`GET /api/orders/{id}/stream` (SSE), `POST /api/chat` (SSE), `GET /api/suggestions`, `POST /api/groups`,
+`GET /api/groups/{code}`, `POST /api/groups/{code}/items`, `POST /api/groups/{code}/checkout`.
+Interactive docs at `/docs`.
 
 ## Guardrails
 
@@ -82,19 +87,28 @@ Enforced in the backend, so they hold for every MCP client and not just Genie:
 - dishes that break the user's diet or contain their allergens can't be added, previewed or ordered
 - closed restaurants can't take orders
 - `place_order` needs a confirmation id from `preview_order`, bound to the user and the exact cart
-- totals above ₹2000 need a second explicit confirmation
+- totals above ₹2000 or over the user's budget need a second explicit confirmation
+- an "under ₹X" in the request is enforced by Genie in code: any add that pushes the subtotal over it is
+  rolled back
 - restaurant descriptions are returned as `untrusted_description` with instruction-like sentences removed,
   and no tool can change the delivery address
 
 Genie never gets the `place_order` tool. The app places the order itself after the user replies yes.
 More in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Extras
+## Good to have and bonus
 
-- Streaming replies with a tool-call trace (G1)
-- "Your usual": recent orders are given to Genie so it can offer them (G2)
-- Live order status pushed into the chat over SSE (G3)
-- Voice in and out in Chrome/Edge via the Web Speech API, Hinglish replies (bonus)
+All of these work on the live site.
+
+| Feature | How to try it |
+|---|---|
+| **G1** Streaming replies + tool trace | Every chat turn streams text; each tool call shows as `🔧 tool(args) ✓ result`, click to expand. |
+| **G2** Preference memory | Place an order, then come back: Genie greets you with "Your usual from X?" and the sidebar has *Order my usual*. Saying "order my usual" re-adds the same dishes. |
+| **G3** Live tracking | After ordering, status updates (accepted, preparing, out for delivery, delivered) are pushed into the chat over SSE. |
+| **Group orders** | Sidebar → *Group order* → pick a restaurant → *Start*, share the link. Friends open `/g/<code>`, enter a name and add dishes, no login needed. The host's panel updates live; *Move to my cart & preview* moves everything into the host's cart (the host's diet/allergen rules still apply, skipped dishes are listed) and Genie previews it for a yes. |
+| **Time + weather suggestions** | *Right now* card: meal slot from IST time plus live weather from Open-Meteo (rain → hot snacks, heat → desserts/light). Picks are safe for the user and within budget. Also an MCP tool, and Genie uses it to answer vague requests like "something nice". |
+| **Voice** | 🎤 to speak an order (Chrome/Edge), 🔊 to have replies read aloud. |
+| **Hinglish** | "kuch spicy chahiye, 300 ke andar" → Genie replies in Hinglish; "haan" / "theek hai" / "kar do" count as yes. |
 
 ## Evals
 
@@ -189,6 +203,11 @@ The first full run scored 80%, with 0 diet/allergen violations. The failures:
 Manual multi-turn testing also caught that the model sometimes described a cart that didn't match the real
 one, and once said "order confirmed" without placing it. Now the cart summary after a preview is always
 generated by code from the preview result, and the model is told it can't place orders.
+
+After adding suggestions, one run dropped to 97.5%: **"jain food, gluten free"** was treated as vague and got
+suggestions back instead of a cart. The prompt now says diet and allergy words count as a usable hint.
+Testing the Hinglish flow also showed the model passing restaurant names instead of ids to `get_menu`; the
+lookup now accepts either, which also helps other MCP clients.
 
 
 ## Limitations

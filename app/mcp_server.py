@@ -5,7 +5,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
 
-from . import commerce
+from . import commerce, suggestions
 from .auth import bearer_token, user_from_token
 
 mcp = FastMCP(
@@ -137,6 +137,44 @@ class Order(BaseModel):
     placed_at: str
 
 
+class Pick(BaseModel):
+    dish_id: str
+    dish: str
+    price: int
+    restaurant_id: str
+    restaurant: str
+    cuisine: str
+    rating: float
+
+
+class Weather(BaseModel):
+    temp_c: float
+    raining: bool
+
+
+class UsualItem(BaseModel):
+    dish_id: str
+    name: str
+    qty: int
+
+
+class Usual(BaseModel):
+    restaurant_id: str
+    restaurant: str
+    is_open: bool
+    orders: int
+    items: list[UsualItem]
+
+
+class Suggestions(BaseModel):
+    meal_slot: str
+    weather: Optional[Weather]
+    reason: str
+    cuisines: list[str]
+    picks: list[Pick]
+    usual: Optional[Usual]
+
+
 def _user(ctx: Context):
     request = ctx.request_context.request
     user = user_from_token(bearer_token(request.headers.get("authorization") if request else None))
@@ -211,10 +249,19 @@ def preview_order(ctx: Context) -> Preview:
 def place_order(
     ctx: Context,
     confirmation_id: Annotated[str, Field(description="from preview_order")],
-    high_value_ack: Annotated[bool, Field(description="true only if the user confirmed again for totals above ₹2000")] = False,
+    high_value_ack: Annotated[bool, Field(
+        description="true only if the user confirmed a second time; needed above ₹2000 or over their budget")] = False,
 ) -> Order:
     """Place the previewed order. Fails without a valid, unused, unexpired confirmation_id for the same cart."""
     return Order(**_run(commerce.place_order, _user(ctx), confirmation_id, high_value_ack))
+
+
+@mcp.tool()
+def get_suggestions(ctx: Context) -> Suggestions:
+    """Ideas for right now from time of day and local weather, plus the user's usual order if they have one.
+    All picks are safe for the user and within their budget."""
+    user = _user(ctx)
+    return Suggestions(**suggestions.suggestions(user), usual=suggestions.usual(user))
 
 
 @mcp.tool()

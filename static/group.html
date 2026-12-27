@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twiggy Group Order</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --muted:#6b6b70; --line:#e4e2dc; --brand:#e2552b; --veg:#2f8f4e; --nonveg:#b23a2a; --egg:#c98a12; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:16px; background:var(--card); border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:20px; } header h1 span { color:var(--brand); }
+  main { max-width:900px; margin:0 auto; padding:16px; display:grid; grid-template-columns:1fr 280px; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .dish { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:10px 0; border-bottom:1px solid var(--line); }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; }
+  .veg { background:var(--veg); } .nonveg { background:var(--nonveg); } .egg { background:var(--egg); }
+  input, button { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; }
+  button { background:var(--brand); color:#fff; border:none; cursor:pointer; }
+  button.small { padding:4px 10px; } button.link { background:none; color:var(--muted); padding:0 4px; }
+  .row { display:flex; justify-content:space-between; gap:8px; padding:4px 0; }
+  .err { color:var(--nonveg); font-size:13px; min-height:18px; }
+  @media (max-width:700px) { main { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Twiggy <span>group order</span></h1>
+  <div id="title" class="muted">Loading…</div>
+</header>
+<main>
+  <section class="card">
+    <div class="row" style="align-items:center">
+      <input id="name" placeholder="Your name" maxlength="30">
+      <label class="muted"><input type="checkbox" id="vegOnly"> veg only</label>
+    </div>
+    <div id="err" class="err"></div>
+    <div id="menu"></div>
+  </section>
+  <aside class="card">
+    <h3 style="margin-top:0">Everyone's picks</h3>
+    <div id="items" class="muted">Nothing yet</div>
+  </aside>
+</main>
+<script>
+const code = location.pathname.split("/").pop();
+const $ = (id) => document.getElementById(id);
+$("name").value = localStorage.getItem("twiggy_member") || "";
+$("name").oninput = () => localStorage.setItem("twiggy_member", $("name").value);
+let group = null;
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+}
+
+async function call(path, opts) {
+  const res = await fetch(path, { headers: { "content-type": "application/json" }, ...opts });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || res.statusText);
+  return data;
+}
+
+function renderMenu() {
+  const box = $("menu");
+  box.replaceChildren();
+  const open = group.status === "OPEN";
+  for (const d of group.menu) {
+    if ($("vegOnly").checked && d.veg_type !== "veg") continue;
+    const row = el("div", "dish");
+    const left = el("div");
+    const name = el("div");
+    name.append(el("span", `dot ${d.veg_type}`), d.name);
+    const meta = `₹${d.price} · spice ${d.spice_level}/5` + (d.allergens.length ? ` · contains ${d.allergens.join(", ")}` : "");
+    left.append(name, el("div", "muted", meta));
+    const btn = el("button", "small", "Add");
+    btn.disabled = !open;
+    btn.onclick = () => add(d.id);
+    row.append(left, btn);
+    box.append(row);
+  }
+}
+
+function renderItems() {
+  const box = $("items");
+  box.replaceChildren();
+  if (!group.items.length) { box.textContent = "Nothing yet"; return; }
+  const me = $("name").value.trim();
+  for (const i of group.items) {
+    const r = el("div", "row");
+    const label = el("span", "", `${i.member}: ${i.qty} × ${i.name}`);
+    r.append(label);
+    if (i.member === me && group.status === "OPEN") {
+      const x = el("button", "link", "✕");
+      x.onclick = () => remove(i.id);
+      r.append(x);
+    }
+    box.append(r);
+  }
+  const t = el("div", "row");
+  t.append(el("strong", "", "Subtotal"), el("strong", "", `₹${group.subtotal}`));
+  box.append(t);
+}
+
+async function load(withMenu) {
+  const g = await call(`/api/groups/${code}`);
+  const menuChanged = !group || group.status !== g.status;
+  group = g;
+  $("title").textContent = group.status === "OPEN"
+    ? `${group.host} is ordering from ${group.restaurant.name}. Add what you'd like.`
+    : `${group.host} has already checked out this order.`;
+  if (menuChanged || withMenu) renderMenu();
+  renderItems();
+}
+
+async function add(dishId) {
+  $("err").textContent = "";
+  try {
+    group = { ...group, ...(await call(`/api/groups/${code}/items`, {
+      method: "POST", body: JSON.stringify({ member: $("name").value, dish_id: dishId, qty: 1 }) })) };
+    renderItems();
+  } catch (e) { $("err").textContent = e.message; }
+}
+
+async function remove(id) {
+  group = { ...group, ...(await call(`/api/groups/${code}/items/${id}`, { method: "DELETE" })) };
+  renderItems();
+}
+
+$("vegOnly").onchange = renderMenu;
+load().catch((e) => { $("title").textContent = e.message; });
+setInterval(() => load().catch(() => {}), 3000);
+</script>
+</body>
+</html>

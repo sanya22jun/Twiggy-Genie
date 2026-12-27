@@ -71,6 +71,20 @@ CREATE TABLE IF NOT EXISTS orders (
     updated_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id);
+CREATE TABLE IF NOT EXISTS group_orders (
+    code TEXT PRIMARY KEY,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    restaurant_id TEXT NOT NULL REFERENCES restaurants(id),
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS group_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL REFERENCES group_orders(code),
+    member TEXT NOT NULL,
+    dish_id TEXT NOT NULL REFERENCES dishes(id),
+    qty INTEGER NOT NULL
+);
 """
 
 

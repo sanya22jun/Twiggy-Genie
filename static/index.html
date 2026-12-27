@@ -34,6 +34,7 @@
   #auth { max-width:420px; margin:40px auto; display:grid; gap:10px; }
   #auth label, #profileForm label { display:grid; gap:4px; font-size:13px; color:var(--muted); }
   .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { background:#fff4ef; color:var(--brand); border:1px solid #f3cdbd; border-radius:99px; padding:4px 10px; font-size:13px; cursor:pointer; }
   .chips label { display:flex !important; align-items:center; gap:4px; color:var(--ink) !important; }
   .hidden { display:none !important; }
   .err { color:var(--err); font-size:13px; }
@@ -60,13 +61,35 @@
     <form class="send" id="sendForm">
       <input id="input" placeholder="e.g. something spicy under ₹300 in 30 minutes" autocomplete="off">
       <button type="button" id="mic" class="ghost" title="Speak">🎤</button>
+      <button type="button" id="speaker" class="ghost" title="Read replies aloud">🔇</button>
       <button>Send</button>
     </form>
   </section>
   <aside>
     <div class="card">
+      <h2>Right now</h2>
+      <div id="suggestReason" class="muted"></div>
+      <div id="usual"></div>
+      <div id="suggestChips" class="chips" style="margin-top:8px"></div>
+    </div>
+    <div class="card">
       <h2>Cart</h2>
       <div id="cart" class="muted">Empty</div>
+    </div>
+    <div class="card">
+      <h2>Group order</h2>
+      <div id="groupStart">
+        <div class="muted">Pick a restaurant, share the link, friends add their dishes.</div>
+        <div class="row" style="margin-top:8px">
+          <select id="groupRestaurant" style="flex:1; min-width:0"></select>
+          <button id="groupCreate">Start</button>
+        </div>
+      </div>
+      <div id="groupLive" class="hidden">
+        <div class="row"><input id="groupLink" readonly style="flex:1; min-width:0"><button id="groupCopy" class="ghost">Copy</button></div>
+        <div id="groupItems" class="muted" style="margin-top:8px">Waiting for friends…</div>
+        <button id="groupCheckout" style="margin-top:8px; width:100%">Move to my cart &amp; preview</button>
+      </div>
     </div>
     <div class="card">
       <h2>Orders</h2>
