@@ -1,0 +1,30 @@
+# local notes, never commit
+plan.md
+*.zip
+data/twiggy_genie_v1/*.csv
+data/twiggy_genie_v1/README.md
+
+# env / secrets
+.env
+.env.*
+!.env.example
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# runtime
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+eval/results.json
+
+# editor / os
+.vscode/
+.idea/
+.claude/
+.DS_Store
+Thumbs.db

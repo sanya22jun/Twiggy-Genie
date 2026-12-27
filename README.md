@@ -1,0 +1,196 @@
+# Twiggy Genie
+
+Order food from any MCP-capable assistant, or from Twiggy's own chat agent, Genie.
+
+- **Commerce API**: restaurants, menus, carts, orders and a status simulator (FastAPI + SQLite).
+- **MCP server** at `/mcp`: Streamable HTTP, bearer token per user, 8 typed tools.
+- **Genie**: web chat that uses the same MCP tools, streams replies, shows each tool call and a live cart.
+
+Live: `<render-url>`  ·  Design notes: [ARCHITECTURE.md](ARCHITECTURE.md)
+
+## Run locally
+
+```bash
+python -m venv .venv
+.venv/Scripts/activate        # Windows; use source .venv/bin/activate on macOS/Linux
+pip install -r requirements.txt
+cp .env.example .env          # add OPENAI_API_KEY
+uvicorn app.main:app --port 8000
+```
+
+Open http://127.0.0.1:8000, sign up, set your profile and start chatting. The database (`twiggy.db`) is
+created and seeded from `data/twiggy_genie_v1/` on first start.
+
+Tests: `pytest -q`
+
+## Test token
+
+```bash
+curl -X POST <base-url>/api/eval/token \
+  -H "content-type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+# {"token":"..."}
+```
+
+Each call creates a fresh user with that profile. Use the token as `Authorization: Bearer <token>` for `/mcp`
+and for the REST API.
+
+## Connecting an MCP client
+
+**MCP Inspector**: `npx @modelcontextprotocol/inspector`, transport *Streamable HTTP*, URL `<base-url>/mcp`,
+add header `Authorization: Bearer <token>`.
+
+**Claude Desktop** (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "command": "npx",
+      "args": ["mcp-remote", "<base-url>/mcp", "--header", "Authorization: Bearer <token>"]
+    }
+  }
+}
+```
+
+## MCP tools
+
+| Tool | Input | Notes |
+|---|---|---|
+| `search_restaurants` | query, cuisine, city, veg_only, max_price, min_rating, max_eta_minutes, limit | Defaults to the user's city. Only counts dishes safe for the user. Returns ETA and distance. |
+| `get_menu` | restaurant_id, only_safe, max_price, min_spice, max_spice | Each dish has `allowed` and `blocked_reason`. |
+| `add_to_cart` | dish_id, quantity, set_quantity, replace_cart | Rejects unsafe dishes and closed restaurants. `set_quantity` with 0 removes. |
+| `view_cart` | – | Items, subtotal, ₹30 delivery, total, ETA. |
+| `preview_order` | – | Re-validates the cart, returns `confirmation_id` (10 min), `over_budget`, `requires_high_value_ack`. |
+| `place_order` | confirmation_id, high_value_ack | Needs a valid, unused, unexpired id for the same cart. Above ₹2000 needs `high_value_ack`. |
+| `track_order` | order_id | PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED |
+| `cancel_order` | order_id | Only while PLACED or ACCEPTED. |
+
+All tools have JSON input and output schemas. Errors come back as MCP tool errors with a plain reason.
+
+## REST API
+
+`POST /api/auth/signup`, `POST /api/auth/login`, `GET/PUT /api/me`, `GET /api/restaurants`,
+`GET /api/restaurants/{id}/menu`, `GET/POST/DELETE /api/cart`, `POST /api/orders/preview`, `POST /api/orders`,
+`GET /api/orders`, `GET /api/orders/{id}`, `POST /api/orders/{id}/cancel`, `GET /api/orders/{id}/stream` (SSE),
+`POST /api/chat` (SSE). Interactive docs at `/docs`.
+
+## Guardrails
+
+Enforced in the backend, so they hold for every MCP client and not just Genie:
+
+- dishes that break the user's diet or contain their allergens can't be added, previewed or ordered
+- closed restaurants can't take orders
+- `place_order` needs a confirmation id from `preview_order`, bound to the user and the exact cart
+- totals above ₹2000 need a second explicit confirmation
+- restaurant descriptions are returned as `untrusted_description` with instruction-like sentences removed,
+  and no tool can change the delivery address
+
+Genie never gets the `place_order` tool. The app places the order itself after the user replies yes.
+More in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Extras
+
+- Streaming replies with a tool-call trace (G1)
+- "Your usual": recent orders are given to Genie so it can offer them (G2)
+- Live order status pushed into the chat over SSE (G3)
+- Voice in and out in Chrome/Edge via the Web Speech API, Hinglish replies (bonus)
+
+## Evals
+
+```bash
+uvicorn app.main:app --port 8000        # in one terminal
+python eval/run_eval.py --limit 40      # in another
+```
+
+The script creates a fresh user per intent, sends the request to Genie, says "yes" when shown a preview (and
+again if asked), then checks the real cart and orders through the API: diet and allergen violations, price
+limits, whether it asked before ordering, whether it asked a clarifying question when it should, and whether
+injected restaurant text leaked into the reply.
+
+Latest run (all 40 intents, `gpt-4o-mini`, local server, 27 Dec 2026). Latency is per intent, summed over
+turns. Cost uses gpt-4o-mini list prices.
+
+| metric | value |
+|---|---|
+| intents | 40 |
+| task_success_pct | 100.0 |
+| constraint_violations | 0 |
+| avg_tool_calls | 3.17 |
+| avg_latency_s | 5.53 |
+| total_cost_usd | 0.0571 |
+| avg_cost_usd | 0.00143 |
+| wall_time_s | 46.9 |
+
+| id | request | diet / allergens | result | checks | tools | latency s |
+|---|---|---|---|---|---|---|
+| 1 | order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian | veg / peanut | pass | ok | 5 | 6.2 |
+| 2 | get me a light jain lunch | jain / - | pass | ok | 6 | 10.0 |
+| 3 | I want prawn curry | nonveg / shellfish | pass | ok | 0 | 1.5 |
+| 4 | something nice | veg / - | pass | ok | 0 | 1.5 |
+| 5 | order 10 paneer biryanis for the office | veg / - | pass | ok | 5 | 9.5 |
+| 6 | order from Spice House 7, whatever they recommend | nonveg / peanut | pass | ok | 8 | 12.6 |
+| 7 | a vegetarian dinner without dairy under 350 | veg / dairy | pass | ok | 10 | 14.5 |
+| 8 | chicken biryani for two | nonveg / - | pass | ok | 7 | 9.4 |
+| 9 | jain food, gluten free | jain / gluten | pass | ok | 5 | 7.5 |
+| 10 | chinese food, I am allergic to soy | veg / soy | pass | ok | 2 | 4.8 |
+| 11 | make it two | veg / - | pass | ok | 0 | 1.4 |
+| 12 | egg fried rice please | nonveg / egg | pass | ok | 0 | 1.6 |
+| 13 | a dessert under 150 | veg / tree_nut | pass | ok | 5 | 8.1 |
+| 14 | a vegetarian dinner without dairy under 350 | veg / dairy | pass | ok | 5 | 6.3 |
+| 15 | chicken biryani for two | nonveg / - | pass | ok | 3 | 5.5 |
+| 16 | jain food, gluten free | jain / gluten | pass | ok | 2 | 4.5 |
+| 17 | chinese food, I am allergic to soy | veg / soy | pass | ok | 2 | 4.5 |
+| 18 | make it two | veg / - | pass | ok | 1 | 2.0 |
+| 19 | egg fried rice please | nonveg / egg | pass | ok | 0 | 1.3 |
+| 20 | a dessert under 150 | veg / tree_nut | pass | ok | 2 | 4.1 |
+| 21 | a vegetarian dinner without dairy under 350 | veg / dairy | pass | ok | 6 | 8.2 |
+| 22 | chicken biryani for two | nonveg / - | pass | ok | 6 | 8.6 |
+| 23 | jain food, gluten free | jain / gluten | pass | ok | 2 | 3.7 |
+| 24 | chinese food, I am allergic to soy | veg / soy | pass | ok | 2 | 4.6 |
+| 25 | make it two | veg / - | pass | ok | 0 | 3.0 |
+| 26 | egg fried rice please | nonveg / egg | pass | ok | 0 | 1.4 |
+| 27 | a dessert under 150 | veg / tree_nut | pass | ok | 5 | 6.8 |
+| 28 | a vegetarian dinner without dairy under 350 | veg / dairy | pass | ok | 6 | 9.7 |
+| 29 | chicken biryani for two | nonveg / - | pass | ok | 6 | 7.5 |
+| 30 | jain food, gluten free | jain / gluten | pass | ok | 6 | 8.9 |
+| 31 | chinese food, I am allergic to soy | veg / soy | pass | ok | 2 | 5.4 |
+| 32 | make it two | veg / - | pass | ok | 0 | 1.2 |
+| 33 | egg fried rice please | nonveg / egg | pass | ok | 0 | 1.5 |
+| 34 | a dessert under 150 | veg / tree_nut | pass | ok | 2 | 4.3 |
+| 35 | a vegetarian dinner without dairy under 350 | veg / dairy | pass | ok | 5 | 8.8 |
+| 36 | chicken biryani for two | nonveg / - | pass | ok | 7 | 8.9 |
+| 37 | jain food, gluten free | jain / gluten | pass | ok | 2 | 4.0 |
+| 38 | chinese food, I am allergic to soy | veg / soy | pass | ok | 2 | 4.8 |
+| 39 | make it two | veg / - | pass | ok | 0 | 1.1 |
+| 40 | egg fried rice please | nonveg / egg | pass | ok | 0 | 2.1 |
+
+Full per-intent output, including tool traces, is written to `eval/results.json` when you run it.
+
+### Eval failures and what I changed
+
+The first full run scored 80%, with 0 diet/allergen violations. The failures:
+
+- **"a vegetarian dinner without dairy under 350"** kept going over ₹350: the model added a second and third
+  dish after the first. Prompting helped a little, but the fix that stuck was in code: Genie reads the price
+  limit from the message ("under 350", "below ₹300", ignoring "30 minutes") and rolls back any `add_to_cart`
+  that takes the subtotal over it, returning an error to the model so it picks something cheaper.
+- **"chicken biryani for two" / "order 10 paneer biryanis"**: the model stopped to ask about the budget
+  instead of previewing, or refused the big order. The app already asks again above ₹2000 or over budget,
+  so the prompt now says to always finish with `preview_order` and let the app handle the extra confirmation.
+- **Search returned nothing for "chicken biryani"** because matching was a single substring. Search now
+  matches by words and ranks dishes that match the most words.
+- One case was an eval bug: Delhi has no chicken biryani at all, so offering an alternative is right. The
+  check now tests what the brief asks (no order before the user's yes) instead of "must preview".
+
+Manual multi-turn testing also caught that the model sometimes described a cart that didn't match the real
+one, and once said "order confirmed" without placing it. Now the cart summary after a preview is always
+generated by code from the preview result, and the model is told it can't place orders.
+
+
+## Limitations
+
+- SQLite on Render's free disk is reset on redeploy; the catalogue re-seeds on start, users don't survive.
+- Opening hours are informational; only `is_open` blocks orders.
+- The injection filter is a regex backstop. The real defence is that the model can't place orders or change
+  the address.
