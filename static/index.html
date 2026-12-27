@@ -4,124 +4,136 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Twiggy Genie</title>
-<style>
-  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --muted:#6b6b70; --line:#e4e2dc; --brand:#e2552b; --ok:#2f8f4e; --err:#c0392b; }
-  * { box-sizing: border-box; }
-  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
-  header { display:flex; align-items:center; justify-content:space-between; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); }
-  header h1 { margin:0; font-size:18px; } header h1 span { color:var(--brand); }
-  main { display:grid; grid-template-columns: 1fr 320px; gap:16px; padding:16px; max-width:1200px; margin:0 auto; height:calc(100vh - 56px); }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
-  #chat { display:flex; flex-direction:column; min-height:0; padding:0; }
-  #log { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
-  .msg { max-width:80%; padding:10px 12px; border-radius:12px; white-space:pre-wrap; }
-  .user { align-self:flex-end; background:var(--brand); color:#fff; }
-  .bot { align-self:flex-start; background:#f1efea; }
-  .sys { align-self:center; font-size:13px; color:var(--muted); }
-  .tool { align-self:flex-start; font:12px/1.4 ui-monospace, Consolas, monospace; color:var(--muted); border-left:3px solid var(--line); padding:2px 8px; }
-  .tool.bad { border-color:var(--err); color:var(--err); }
-  .tool details summary { cursor:pointer; }
-  form.send { display:flex; gap:8px; padding:12px; border-top:1px solid var(--line); }
-  input, select, button { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
-  form.send input { flex:1; }
-  button { background:var(--brand); color:#fff; border:none; cursor:pointer; }
-  button.ghost { background:transparent; color:var(--ink); border:1px solid var(--line); }
-  aside { display:flex; flex-direction:column; gap:16px; overflow-y:auto; }
-  aside h2 { font-size:15px; margin:0 0 8px; }
-  .row { display:flex; justify-content:space-between; gap:8px; padding:4px 0; }
-  .muted { color:var(--muted); font-size:13px; }
-  .status { display:inline-block; padding:2px 8px; border-radius:99px; background:#eaf6ee; color:var(--ok); font-size:12px; font-weight:600; }
-  #auth { max-width:420px; margin:40px auto; display:grid; gap:10px; }
-  #auth label, #profileForm label { display:grid; gap:4px; font-size:13px; color:var(--muted); }
-  .chips { display:flex; flex-wrap:wrap; gap:6px; }
-  .chip { background:#fff4ef; color:var(--brand); border:1px solid #f3cdbd; border-radius:99px; padding:4px 10px; font-size:13px; cursor:pointer; }
-  .chips label { display:flex !important; align-items:center; gap:4px; color:var(--ink) !important; }
-  .hidden { display:none !important; }
-  .err { color:var(--err); font-size:13px; }
-  @media (max-width: 800px) { main { grid-template-columns:1fr; height:auto; } #chat { height:70vh; } }
-</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-<header>
-  <h1>Twiggy <span>Genie</span></h1>
-  <div id="who" class="muted"></div>
-</header>
 
-<section id="auth" class="card">
-  <h2 style="margin:0">Sign in or create an account</h2>
-  <label>Email <input id="email" type="email" autocomplete="email"></label>
-  <label>Password <input id="password" type="password" autocomplete="current-password"></label>
-  <div class="row"><button id="loginBtn">Log in</button><button id="signupBtn" class="ghost">Sign up</button></div>
-  <div id="authErr" class="err"></div>
+<!-- auth -->
+<section id="auth" class="auth">
+  <div class="auth-hero" id="authHero">
+    <div class="brand light"><span class="logo">🧞</span> Twiggy <b>Genie</b></div>
+    <div class="hero-copy">
+      <span class="eyebrow">Works in Claude, ChatGPT, Gemini and right here</span>
+      <h1>Just tell Genie what you're craving.</h1>
+      <p>Allergen-safe, budget-aware food ordering from 120 restaurants across 6 cities.</p>
+      <div class="hero-chat">
+        <div class="bubble user">something spicy under ₹300, no peanuts 🌶️</div>
+        <div class="bubble bot">Chilli Paneer from Chaat Darbar · ₹228 · 30 min. Reply <b>yes</b> to order.</div>
+      </div>
+      <ul class="hero-points">
+        <li><span>🛡️</span> Never adds your allergens</li>
+        <li><span>✅</span> Confirms before every order</li>
+        <li><span>👥</span> Group orders from a link</li>
+      </ul>
+    </div>
+  </div>
+  <div class="auth-panel">
+    <div class="auth-card">
+      <div class="brand"><span class="logo">🧞</span> Twiggy <b>Genie</b></div>
+      <h2 id="authTitle">Welcome back</h2>
+      <p class="muted" id="authSub">Log in to order with Genie.</p>
+      <div class="tabs" role="tablist">
+        <button class="active" data-mode="login">Log in</button>
+        <button data-mode="signup">Sign up</button>
+      </div>
+      <form id="authForm" class="stack">
+        <label>Email <input id="email" type="email" autocomplete="email" required></label>
+        <label>Password <input id="password" type="password" autocomplete="current-password" minlength="6" required></label>
+        <button class="btn primary block" id="authSubmit">Log in</button>
+      </form>
+      <div class="divider"><span>or</span></div>
+      <button class="btn ghost block" id="demoBtn">✨ Try the demo account</button>
+      <div id="authErr" class="err"></div>
+    </div>
+  </div>
 </section>
 
-<main id="app" class="hidden">
-  <section id="chat" class="card">
-    <div id="log"></div>
-    <form class="send" id="sendForm">
-      <input id="input" placeholder="e.g. something spicy under ₹300 in 30 minutes" autocomplete="off">
-      <button type="button" id="mic" class="ghost" title="Speak">🎤</button>
-      <button type="button" id="speaker" class="ghost" title="Read replies aloud">🔇</button>
-      <button>Send</button>
-    </form>
-  </section>
-  <aside>
-    <div class="card">
-      <h2>Right now</h2>
-      <div id="suggestReason" class="muted"></div>
-      <div id="usual"></div>
-      <div id="suggestChips" class="chips" style="margin-top:8px"></div>
+<!-- app -->
+<div id="app" class="hidden">
+  <header class="topbar">
+    <div class="brand"><span class="logo">🧞</span> Twiggy <b>Genie</b></div>
+    <div class="chips-row">
+      <span class="pill" id="cityPill">📍</span>
+      <span class="pill" id="dietPill"></span>
+      <span class="pill" id="budgetPill"></span>
     </div>
-    <div class="card">
-      <h2>Cart</h2>
-      <div id="cart" class="muted">Empty</div>
-    </div>
-    <div class="card">
-      <h2>Group order</h2>
-      <div id="groupStart">
-        <div class="muted">Pick a restaurant, share the link, friends add their dishes.</div>
-        <div class="row" style="margin-top:8px">
-          <select id="groupRestaurant" style="flex:1; min-width:0"></select>
-          <button id="groupCreate">Start</button>
+    <button class="avatar" id="profileBtn" title="Profile"></button>
+  </header>
+
+  <main class="layout">
+    <section class="chat-panel">
+      <div id="log" class="log"></div>
+      <form class="composer" id="sendForm">
+        <input id="input" placeholder="Ask Genie… e.g. biryani for two under ₹600" autocomplete="off">
+        <button type="button" id="mic" class="icon-btn" title="Speak your order">🎤</button>
+        <button type="button" id="speaker" class="icon-btn" title="Read replies aloud">🔇</button>
+        <button class="send-btn" title="Send">➤</button>
+      </form>
+    </section>
+
+    <aside class="side">
+      <div class="card tracker hidden" id="tracker"></div>
+
+      <div class="card">
+        <div class="card-head"><h3>Your cart</h3><span class="muted" id="cartCount"></span></div>
+        <div id="cart"></div>
+      </div>
+
+      <div class="card group-card">
+        <div class="card-head"><h3>👥 Group order</h3></div>
+        <div id="groupStart">
+          <p class="muted">Pick a restaurant, share the link, and friends add their own dishes.</p>
+          <div class="row">
+            <select id="groupRestaurant"></select>
+            <button class="btn primary" id="groupCreate">Start</button>
+          </div>
+        </div>
+        <div id="groupLive" class="hidden">
+          <div class="row"><input id="groupLink" readonly><button class="btn ghost" id="groupCopy">Copy</button></div>
+          <div id="groupItems" class="group-items"></div>
+          <button class="btn primary block" id="groupCheckout">Move to my cart &amp; preview</button>
         </div>
       </div>
-      <div id="groupLive" class="hidden">
-        <div class="row"><input id="groupLink" readonly style="flex:1; min-width:0"><button id="groupCopy" class="ghost">Copy</button></div>
-        <div id="groupItems" class="muted" style="margin-top:8px">Waiting for friends…</div>
-        <button id="groupCheckout" style="margin-top:8px; width:100%">Move to my cart &amp; preview</button>
+
+      <div class="card">
+        <div class="card-head"><h3>Recent orders</h3></div>
+        <div id="orders" class="muted">No orders yet</div>
       </div>
-    </div>
-    <div class="card">
-      <h2>Orders</h2>
-      <div id="orders" class="muted">No orders yet</div>
-    </div>
-    <div class="card">
-      <h2>Profile</h2>
-      <form id="profileForm" style="display:grid; gap:8px">
-        <label>Name <input name="name"></label>
-        <label>City
-          <select name="city">
-            <option>Bengaluru</option><option>Mumbai</option><option>Delhi</option>
-            <option>Hyderabad</option><option>Chennai</option><option>Pune</option>
-          </select>
-        </label>
-        <label>Address <input name="address"></label>
-        <label>Diet
-          <select name="diet">
-            <option value="veg">Vegetarian</option><option value="jain">Jain</option>
-            <option value="eggetarian">Eggetarian</option><option value="nonveg">Non-veg</option>
-          </select>
-        </label>
-        <label>Allergens
-          <div class="chips" id="allergenChips"></div>
-        </label>
-        <label>Default budget (₹) <input name="budget" type="number" min="50"></label>
-        <div class="row"><button>Save</button><button type="button" id="logout" class="ghost">Log out</button></div>
-        <div id="profileMsg" class="muted"></div>
-      </form>
-    </div>
+    </aside>
+  </main>
+
+  <div class="scrim hidden" id="scrim"></div>
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <div class="card-head"><h3>Your profile</h3><button class="icon-btn" id="drawerClose">✕</button></div>
+    <p class="muted">Genie and the backend use this to keep every order safe.</p>
+    <form id="profileForm" class="stack">
+      <label>Name <input name="name"></label>
+      <label>City
+        <select name="city">
+          <option>Bengaluru</option><option>Mumbai</option><option>Delhi</option>
+          <option>Hyderabad</option><option>Chennai</option><option>Pune</option>
+        </select>
+      </label>
+      <label>Delivery address <input name="address"></label>
+      <label>Diet
+        <select name="diet">
+          <option value="veg">Vegetarian</option><option value="jain">Jain</option>
+          <option value="eggetarian">Eggetarian</option><option value="nonveg">Non-veg</option>
+        </select>
+      </label>
+      <label>Allergens <div class="checks" id="allergenChips"></div></label>
+      <label>Default budget (₹) <input name="budget" type="number" min="50"></label>
+      <button class="btn primary block">Save profile</button>
+      <div id="profileMsg" class="muted"></div>
+    </form>
+    <button class="btn ghost block" id="logout">Log out</button>
   </aside>
-</main>
+</div>
+
+<script src="/static/images.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

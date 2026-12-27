@@ -30,7 +30,8 @@ def get_group(code, with_menu=False):
         "SELECT gi.id, gi.member, gi.dish_id, gi.qty, d.name, d.price FROM group_items gi "
         "JOIN dishes d ON d.id = gi.dish_id WHERE gi.code = ? ORDER BY gi.id", (code,))
     out = {
-        "code": code, "status": g["status"], "restaurant": {"id": rest["id"], "name": rest["name"]},
+        "code": code, "status": g["status"],
+        "restaurant": {"id": rest["id"], "name": rest["name"], "cuisine": rest["cuisine"]},
         "host": owner["name"] or (owner["email"] or "your friend").split("@")[0],
         "items": items, "subtotal": sum(i["price"] * i["qty"] for i in items),
     }

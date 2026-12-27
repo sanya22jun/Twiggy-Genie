@@ -95,6 +95,7 @@ class CartRestaurant(BaseModel):
     id: str
     name: str
     is_open: bool
+    cuisine: Optional[str] = None
 
 
 class CartItem(BaseModel):
@@ -161,6 +162,7 @@ class UsualItem(BaseModel):
 class Usual(BaseModel):
     restaurant_id: str
     restaurant: str
+    cuisine: str
     is_open: bool
     orders: int
     items: list[UsualItem]

@@ -75,7 +75,7 @@ def usual(user):
             d["times"] += 1
     rest = commerce._restaurant(rid)
     top = sorted(dishes.values(), key=lambda d: -d["times"])[:3]
-    return {"restaurant_id": rid, "restaurant": rest["name"], "is_open": bool(rest["is_open"]),
+    return {"restaurant_id": rid, "restaurant": rest["name"], "cuisine": rest["cuisine"], "is_open": bool(rest["is_open"]),
             "orders": counts[rid], "items": [{k: d[k] for k in ("dish_id", "name", "qty")} for d in top]}
 
 

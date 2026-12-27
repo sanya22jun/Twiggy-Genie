@@ -92,6 +92,10 @@ def _needs_second_yes(preview):
     return preview["requires_high_value_ack"]
 
 
+def _preview_event(p):
+    return {"type": "preview", "preview": {k: v for k, v in p.items() if k != "confirmation_id"}}
+
+
 def _preview_text(p):
     lines = [f"**{p['restaurant']['name']}**"]
     lines += [f"- {i['qty']} x {i['name']} — ₹{i['line_total']}" for i in p["items"]]
@@ -193,10 +197,13 @@ async def run_turn(user, token, session_id, text, mcp_url):
                     reply = _preview_text(s.preview) + "\n\nReply **yes** to place the order."
                     if s.preview["over_budget"]:
                         reply += f" (Heads up: this is over your ₹{s.preview['budget']} budget.)"
+                    yield _preview_event(s.preview)
+                    s.messages.append({"role": "assistant", "content": reply})
+                    yield {"type": "text", "delta": reply, "summary": True}
                 else:
                     reply = f"I couldn't preview the cart: {result['summary']}"
-                s.messages.append({"role": "assistant", "content": reply})
-                yield {"type": "text", "delta": reply}
+                    s.messages.append({"role": "assistant", "content": reply})
+                    yield {"type": "text", "delta": reply}
                 yield _done(stats, started)
                 return
 
@@ -280,7 +287,8 @@ async def run_turn(user, token, session_id, text, mcp_url):
                 if preview["over_budget"]:
                     extra += f" (Heads up: this is over your ₹{preview['budget']} budget.)"
                 reply += extra
-                yield {"type": "text", "delta": extra}
+                yield _preview_event(preview)
+                yield {"type": "text", "delta": extra, "summary": True}
             s.messages.append({"role": "assistant", "content": reply})
             yield _done(stats, started)
 

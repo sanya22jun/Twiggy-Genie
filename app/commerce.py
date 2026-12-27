@@ -178,7 +178,8 @@ def view_cart(user):
     travel, _ = travel_minutes(user, r)
     subtotal = sum(d["price"] * d["qty"] for d in rows)
     return {
-        "restaurant": {"id": r["id"], "name": r["name"], "is_open": bool(r["is_open"])},
+        "restaurant": {"id": r["id"], "name": r["name"], "is_open": bool(r["is_open"]),
+                       "cuisine": r["cuisine"]},
         "items": [{"dish_id": d["id"], "name": d["name"], "qty": d["qty"], "price": d["price"],
                    "line_total": d["price"] * d["qty"], "veg_type": d["veg_type"],
                    "allergens": d["allergens"]} for d in rows],
@@ -307,12 +308,13 @@ def _order(user, order_id):
 
 
 def _public_order(o):
-    rest = db.one("SELECT name FROM restaurants WHERE id = ?", (o["restaurant_id"],))
+    rest = db.one("SELECT name, cuisine FROM restaurants WHERE id = ?", (o["restaurant_id"],))
     elapsed = (time.time() - o["created_at"]) / 60
     remaining = 0 if o["status"] in ("DELIVERED", "CANCELLED") else max(1, round(o["eta_minutes"] - elapsed))
     return {
         "order_id": o["id"], "status": o["status"], "restaurant_id": o["restaurant_id"],
-        "restaurant_name": rest["name"] if rest else None, "items": json.loads(o["items"]),
+        "restaurant_name": rest["name"] if rest else None,
+        "restaurant_cuisine": rest["cuisine"] if rest else None, "items": json.loads(o["items"]),
         "total": o["total"], "deliver_to": o["address"], "eta_minutes_remaining": remaining,
         "placed_at": datetime.fromtimestamp(o["created_at"], IST).isoformat(timespec="seconds"),
     }
